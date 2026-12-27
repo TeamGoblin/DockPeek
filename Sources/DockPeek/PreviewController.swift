@@ -62,6 +62,7 @@ final class FullPreviewWindow: NSPanel {
 @MainActor
 final class PreviewController {
     let dock = DockObserver()
+    private let tracker = WindowTracker()
     private let model = PreviewModel()
     private let panel = PreviewPanel()
     private let effect = NSVisualEffectView()
@@ -105,6 +106,12 @@ final class PreviewController {
     func start() {
         dock.onHoverChange = { [weak self] item in self?.dockHoverChanged(item) }
         dock.start()
+        tracker.onRefresh = { [weak self] id in
+            guard let self, self.isVisible, self.model.windows.contains(where: { $0.id == id }),
+                  let img = WindowProvider.shared.cached(id) else { return }
+            self.model.thumbnails[id] = NSImage(cgImage: img, size: .zero)
+        }
+        tracker.start()
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.globalClick() }
         }
@@ -271,6 +278,8 @@ final class PreviewController {
             // The mouse is over the bubble, not the Dock icon, so don't suppress the icon:
             // re-hovering it should show previews again right away.
             hide()
+        } else {
+            act {}  // bubble stays open: show the window's new state
         }
     }
 

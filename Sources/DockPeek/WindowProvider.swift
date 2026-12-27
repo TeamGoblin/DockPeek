@@ -121,9 +121,24 @@ final class WindowProvider {
 
     // MARK: Capture
 
+    /// Replaces the cached image with the window's current contents. False if that wasn't possible.
+    func refreshCache(_ id: CGWindowID, maxPixels: CGSize = CGSize(width: 1600, height: 1600)) async -> Bool {
+        let img = await Task.detached(priority: .utility) { Private.capture(id, maxPixels: maxPixels) }.value
+        guard let img else { return false }
+        cache[id] = img
+        return true
+    }
+
     func capture(_ w: WindowInfo, maxSize: CGSize) async -> CGImage? {
-        // Minimized windows usually capture as blank; prefer the last real image.
-        if w.isMinimized, let c = cache[w.id] { return c }
+        // ScreenCaptureKit can't be relied on for minimized windows; ask the window server,
+        // then fall back to the last real image.
+        if w.isMinimized {
+            let k = NSScreen.main?.backingScaleFactor ?? 2
+            if await refreshCache(w.id, maxPixels: CGSize(width: maxSize.width * k, height: maxSize.height * k)) {
+                return cache[w.id]
+            }
+            if let c = cache[w.id] { return c }
+        }
         guard let sc = w.scWindow, sc.frame.width > 0, sc.frame.height > 0 else { return cache[w.id] }
 
         let scale = NSScreen.main?.backingScaleFactor ?? 2

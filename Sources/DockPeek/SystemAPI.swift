@@ -88,6 +88,38 @@ enum Private {
     static let setFrontProcess = sym("_SLPSSetFrontProcessWithOptions", SetFrontFn.self)
     static let postEventRecord = sym("SLPSPostEventRecordTo", PostEventFn.self)
 
+    typealias CaptureFn = @convention(c) (Int32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>?
+    static let captureWindowList = sym("CGSHWCaptureWindowList", CaptureFn.self)
+
+    /// Current contents of a window straight from the window server. Unlike ScreenCaptureKit
+    /// this also works for minimized windows. Returns nil if there is nothing to show.
+    static func capture(_ id: CGWindowID, maxPixels: CGSize) -> CGImage? {
+        guard let mainConnection, let captureWindowList else { return nil }
+        var wid = id
+        let options: UInt32 = (1 << 11) | (1 << 8)  // ignore global clip shape, best resolution
+        guard let images = captureWindowList(mainConnection(), &wid, 1, options)?.takeRetainedValue() as? [CGImage],
+              let full = images.first, full.width > 1, full.height > 1, !isBlank(full) else { return nil }
+        let k = min(1, maxPixels.width / CGFloat(full.width), maxPixels.height / CGFloat(full.height))
+        return draw(full, width: max(1, Int(CGFloat(full.width) * k)), height: max(1, Int(CGFloat(full.height) * k)))?
+            .makeImage()
+    }
+
+    private static func draw(_ image: CGImage, width: Int, height: Int) -> CGContext? {
+        let space = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx
+    }
+
+    /// True when the window server handed back a fully transparent image.
+    private static func isBlank(_ image: CGImage) -> Bool {
+        guard let ctx = draw(image, width: 16, height: 16), let data = ctx.data else { return true }
+        let p = data.assumingMemoryBound(to: UInt8.self)
+        return (0..<256).allSatisfy { p[$0 * 4 + 3] == 0 }
+    }
+
     /// Brings a specific window (even on another Space) to the front and makes it key.
     /// Same technique AltTab uses; works from a background (LSUIElement) app.
     static func focus(pid: pid_t, windowID: CGWindowID) -> Bool {
